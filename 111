@@ -1,0 +1,487 @@
+我理解你需要一个完整的代码实现来支撑你的项目描述。不过，直接提供一个完整的多Agent合同审查系统代码会非常庞大（数千行），且需要多个外部服务和API集成。因此，我将提供一个**高度模块化、可扩展的系统架构设计**，并给出**核心模块的示例代码**，你可以在此基础上构建完整系统。
+
+## 📁 系统架构概述
+
+```
+smart-contract-review-system/
+├── config/
+│   ├── rules_config.yaml      # 审查规则配置
+│   └── api_keys.env           # API密钥
+├── agents/
+│   ├── document_parser.py     # 文档解析Agent
+│   ├── information_extractor.py # 信息抽取Agent
+│   ├── rule_checker.py        # 规则检查Agent
+│   ├── risk_analyzer.py       # 风险分析Agent
+│   ├── suggestion_generator.py # 建议生成Agent
+│   └── report_generator.py    # 报告生成Agent
+├── core/
+│   ├── orchestrator.py        # 主协调器
+│   └── contract_model.py      # 合同数据模型
+├── utils/
+│   ├── file_processor.py      # 文件处理工具
+│   └── logging_config.py      # 日志配置
+├── tests/
+│   └── test_agents.py         # 测试文件
+├── data/
+│   ├── templates/             # 合同模板库
+│   └── history_cases/         # 历史案例
+└── main.py                    # 主程序入口
+```
+
+## 📄 核心模块代码示例
+
+### 1. 合同数据模型 (`core/contract_model.py`)
+
+```python
+from dataclasses import dataclass, field
+from typing import List, Dict, Optional, Any
+from datetime import datetime
+from enum import Enum
+
+class RiskLevel(Enum):
+    LOW = "low"
+    MEDIUM = "medium"
+    HIGH = "high"
+    CRITICAL = "critical"
+
+class ClauseType(Enum):
+    PARTIES = "parties"
+    PAYMENT = "payment"
+    DELIVERY = "delivery"
+    LIABILITY = "liability"
+    TERMINATION = "termination"
+    CONFIDENTIALITY = "confidentiality"
+    DISPUTE = "dispute"
+    OTHER = "other"
+
+@dataclass
+class ContractParty:
+    name: str
+    type: str  # "company", "individual", "government"
+    role: str  # "buyer", "seller", "service_provider"
+    registration_number: Optional[str] = None
+    address: Optional[str] = None
+
+@dataclass
+class ContractClause:
+    type: ClauseType
+    content: str
+    page_number: int
+    paragraph_number: int
+    start_index: int
+    end_index: int
+    risk_level: RiskLevel = RiskLevel.LOW
+    risk_reason: Optional[str] = None
+    suggestion: Optional[str] = None
+    matching_template_id: Optional[str] = None
+    deviation_score: float = 0.0
+
+@dataclass
+class ContractAnalysis:
+    # 基础信息
+    contract_id: str
+    filename: str
+    upload_time: datetime
+    processing_time: float
+    
+    # 解析结果
+    parties: List[ContractParty] = field(default_factory=list)
+    clauses: List[ContractClause] = field(default_factory=list)
+    
+    # 风险分析
+    total_risk_score: float = 0.0
+    risk_summary: Dict[RiskLevel, int] = field(default_factory=lambda: {
+        RiskLevel.LOW: 0,
+        RiskLevel.MEDIUM: 0,
+        RiskLevel.HIGH: 0,
+        RiskLevel.CRITICAL: 0
+    })
+    
+    # 审查结果
+    requires_manual_review: bool = False
+    review_priority: int = 1  # 1-5, 1为最高
+    
+    # 建议和报告
+    recommendations: List[str] = field(default_factory=list)
+    summary_report: str = ""
+    
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "contract_id": self.contract_id,
+            "filename": self.filename,
+            "total_risk_score": self.total_risk_score,
+            "risk_distribution": {k.value: v for k, v in self.risk_summary.items()},
+            "requires_manual_review": self.requires_manual_review,
+            "review_priority": self.review_priority,
+            "clause_count": len(self.clauses)
+        }
+```
+
+### 2. 主协调器 (`core/orchestrator.py`)
+
+```python
+import asyncio
+from typing import Dict, List, Any
+from dataclasses import asdict
+import json
+import logging
+from .contract_model import ContractAnalysis
+from agents.document_parser import DocumentParserAgent
+from agents.information_extractor import InformationExtractorAgent
+from agents.rule_checker import RuleCheckerAgent
+from agents.risk_analyzer import RiskAnalyzerAgent
+from agents.suggestion_generator import SuggestionGeneratorAgent
+from agents.report_generator import ReportGeneratorAgent
+
+logger = logging.getLogger(__name__)
+
+class ContractReviewOrchestrator:
+    """多Agent合同审查协调器"""
+    
+    def __init__(self):
+        self.agents = {
+            "parser": DocumentParserAgent(),
+            "extractor": InformationExtractorAgent(),
+            "rule_checker": RuleCheckerAgent(),
+            "risk_analyzer": RiskAnalyzerAgent(),
+            "suggestion_generator": SuggestionGeneratorAgent(),
+            "report_generator": ReportGeneratorAgent()
+        }
+        
+    async def review_contract(self, file_path: str, config: Dict[str, Any] = None) -> ContractAnalysis:
+        """
+        执行完整的合同审查流程
+        """
+        logger.info(f"开始审查合同: {file_path}")
+        
+        # 初始化分析对象
+        contract_id = f"CONTRACT_{int(asyncio.get_event_loop().time())}"
+        analysis = ContractAnalysis(
+            contract_id=contract_id,
+            filename=file_path,
+            upload_time=asyncio.get_event_loop().time(),
+            processing_time=0
+        )
+        
+        try:
+            start_time = asyncio.get_event_loop().time()
+            
+            # 步骤1: 文档解析
+            logger.info("步骤1: 文档解析")
+            parsed_doc = await self.agents["parser"].parse_document(file_path)
+            
+            # 步骤2: 信息抽取
+            logger.info("步骤2: 信息抽取")
+            extracted_info = await self.agents["extractor"].extract_information(parsed_doc)
+            analysis.parties = extracted_info.get("parties", [])
+            analysis.clauses = extracted_info.get("clauses", [])
+            
+            # 步骤3: 规则检查
+            logger.info("步骤3: 规则检查")
+            rule_results = await self.agents["rule_checker"].check_rules(analysis)
+            for clause, result in zip(analysis.clauses, rule_results):
+                clause.deviation_score = result.get("deviation_score", 0)
+                clause.matching_template_id = result.get("template_id")
+            
+            # 步骤4: 风险分析
+            logger.info("步骤4: 风险分析")
+            risk_results = await self.agents["risk_analyzer"].analyze_risks(analysis)
+            for clause, risk in zip(analysis.clauses, risk_results):
+                clause.risk_level = risk.get("risk_level", RiskLevel.LOW)
+                clause.risk_reason = risk.get("risk_reason")
+                analysis.risk_summary[clause.risk_level] += 1
+            
+            # 计算总风险分数
+            risk_weights = {
+                RiskLevel.LOW: 0.1,
+                RiskLevel.MEDIUM: 0.3,
+                RiskLevel.HIGH: 0.6,
+                RiskLevel.CRITICAL: 1.0
+            }
+            analysis.total_risk_score = sum(
+                risk_weights[clause.risk_level] * clause.deviation_score
+                for clause in analysis.clauses
+            )
+            
+            # 步骤5: 建议生成
+            logger.info("步骤5: 建议生成")
+            suggestions = await self.agents["suggestion_generator"].generate_suggestions(analysis)
+            for clause, suggestion in zip(analysis.clauses, suggestions):
+                clause.suggestion = suggestion
+            analysis.recommendations = [s for s in suggestions if s]
+            
+            # 步骤6: 报告生成
+            logger.info("步骤6: 报告生成")
+            report = await self.agents["report_generator"].generate_report(analysis)
+            analysis.summary_report = report
+            
+            # 决定是否需要人工审核
+            high_risk_count = analysis.risk_summary[RiskLevel.HIGH] + analysis.risk_summary[RiskLevel.CRITICAL]
+            analysis.requires_manual_review = high_risk_count > 0 or analysis.total_risk_score > 0.5
+            
+            # 计算优先级
+            if analysis.total_risk_score > 0.7:
+                analysis.review_priority = 1
+            elif analysis.total_risk_score > 0.4:
+                analysis.review_priority = 2
+            elif analysis.total_risk_score > 0.2:
+                analysis.review_priority = 3
+            else:
+                analysis.review_priority = 4
+            
+            end_time = asyncio.get_event_loop().time()
+            analysis.processing_time = end_time - start_time
+            
+            logger.info(f"合同审查完成: {contract_id}, 耗时: {analysis.processing_time:.2f}秒")
+            
+        except Exception as e:
+            logger.error(f"合同审查失败: {str(e)}")
+            raise
+        
+        return analysis
+    
+    async def batch_review(self, file_paths: List[str], max_concurrent: int = 5) -> List[ContractAnalysis]:
+        """批量审查合同"""
+        semaphore = asyncio.Semaphore(max_concurrent)
+        
+        async def review_with_semaphore(file_path):
+            async with semaphore:
+                return await self.review_contract(file_path)
+        
+        tasks = [review_with_semaphore(fp) for fp in file_paths]
+        results = await asyncio.gather(*tasks, return_exceptions=True)
+        
+        # 过滤异常结果
+        valid_results = []
+        for i, result in enumerate(results):
+            if isinstance(result, Exception):
+                logger.error(f"合同 {file_paths[i]} 审查失败: {str(result)}")
+            else:
+                valid_results.append(result)
+        
+        return valid_results
+```
+
+### 3. 文档解析Agent示例 (`agents/document_parser.py`)
+
+```python
+import asyncio
+import PyPDF2
+from docx import Document
+import pandas as pd
+from typing import Dict, Any, List
+import logging
+from dataclasses import dataclass
+
+logger = logging.getLogger(__name__)
+
+@dataclass
+class ParsedDocument:
+    """解析后的文档对象"""
+    content: str
+    pages: List[str]
+    metadata: Dict[str, Any]
+    tables: List[pd.DataFrame] = None
+    images: List[bytes] = None
+    sections: Dict[str, str] = None
+
+class DocumentParserAgent:
+    """文档解析Agent - 支持PDF, Word, 图片等格式"""
+    
+    def __init__(self, use_ocr: bool = True):
+        self.use_ocr = use_ocr
+        
+    async def parse_document(self, file_path: str) -> ParsedDocument:
+        """解析文档并返回结构化内容"""
+        logger.info(f"开始解析文档: {file_path}")
+        
+        if file_path.lower().endswith('.pdf'):
+            return await self._parse_pdf(file_path)
+        elif file_path.lower().endswith(('.docx', '.doc')):
+            return await self._parse_word(file_path)
+        else:
+            raise ValueError(f"不支持的文件格式: {file_path}")
+    
+    async def _parse_pdf(self, file_path: str) -> ParsedDocument:
+        """解析PDF文件"""
+        content = ""
+        pages = []
+        metadata = {}
+        
+        try:
+            with open(file_path, 'rb') as file:
+                pdf_reader = PyPDF2.PdfReader(file)
+                
+                # 提取元数据
+                metadata = {
+                    "page_count": len(pdf_reader.pages),
+                    "author": pdf_reader.metadata.get('/Author', ''),
+                    "title": pdf_reader.metadata.get('/Title', ''),
+                    "subject": pdf_reader.metadata.get('/Subject', '')
+                }
+                
+                # 提取每页文本
+                for page_num in range(len(pdf_reader.pages)):
+                    page = pdf_reader.pages[page_num]
+                    page_text = page.extract_text()
+                    pages.append(page_text)
+                    content += f"\n--- 第 {page_num + 1} 页 ---\n{page_text}"
+                
+                logger.info(f"PDF解析完成: {len(pages)}页")
+                
+        except Exception as e:
+            logger.error(f"PDF解析失败: {str(e)}")
+            if self.use_ocr:
+                return await self._parse_with_ocr(file_path)
+            else:
+                raise
+        
+        return ParsedDocument(
+            content=content,
+            pages=pages,
+            metadata=metadata,
+            tables=[],
+            sections=self._detect_sections(content)
+        )
+    
+    async def _parse_word(self, file_path: str) -> ParsedDocument:
+        """解析Word文档"""
+        try:
+            doc = Document(file_path)
+            content = ""
+            sections = {}
+            current_section = ""
+            
+            # 提取段落
+            for para in doc.paragraphs:
+                if para.text.strip():
+                    content += para.text + "\n"
+                    
+                    # 检测章节标题
+                    if self._is_heading(para):
+                        current_section = para.text.strip()
+                        sections[current_section] = ""
+                    elif current_section:
+                        sections[current_section] += para.text + "\n"
+            
+            # 提取表格
+            tables = []
+            for table in doc.tables:
+                data = []
+                for row in table.rows:
+                    row_data = [cell.text.strip() for cell in row.cells]
+                    if any(row_data):  # 跳过空行
+                        data.append(row_data)
+                
+                if data:
+                    df = pd.DataFrame(data[1:], columns=data[0])
+                    tables.append(df)
+            
+            return ParsedDocument(
+                content=content,
+                pages=[content],  # Word不分页
+                metadata={"type": "word", "paragraphs": len(doc.paragraphs)},
+                tables=tables,
+                sections=sections
+            )
+            
+        except Exception as e:
+            logger.error(f"Word解析失败: {str(e)}")
+            raise
+    
+    def _detect_sections(self, content: str) -> Dict[str, str]:
+        """检测文档章节"""
+        sections = {}
+        current_section = "前言"
+        sections[current_section] = ""
+        
+        lines = content.split('\n')
+        for line in lines:
+            line = line.strip()
+            if not line:
+                continue
+                
+            # 检测章节标题（简单的启发式规则）
+            if (line.startswith('第') and '章' in line) or \
+               (line.startswith('第') and '条' in line) or \
+               ('协议' in line and len(line) < 50) or \
+               (any(word in line for word in ['总则', '定义', '条款', '义务', '责任', '违约', '争议'])):
+                
+                current_section = line
+                sections[current_section] = ""
+            else:
+                sections[current_section] += line + "\n"
+        
+        return sections
+    
+    def _is_heading(self, paragraph) -> bool:
+        """判断段落是否为标题"""
+        if paragraph.style and paragraph.style.name.startswith('Heading'):
+            return True
+        if paragraph.text.strip() and len(paragraph.text.strip()) < 100:
+            return True
+        return False
+    
+    async def _parse_with_ocr(self, file_path: str) -> ParsedDocument:
+        """使用OCR解析（需要安装pytesseract）"""
+        # 这里可以集成OCR功能
+        logger.warning(f"OCR解析暂未实现: {file_path}")
+        return ParsedDocument(
+            content="[OCR解析内容]",
+            pages=["[OCR解析内容]"],
+            metadata={"type": "ocr_fallback"},
+            sections={}
+        )
+```
+
+### 4. 规则检查Agent示例 (`agents/rule_checker.py`)
+
+```python
+import asyncio
+import yaml
+from typing import Dict, List, Any, Optional
+import logging
+from fuzzywuzzy import fuzz
+from core.contract_model import ContractAnalysis, ContractClause
+
+logger = logging.getLogger(__name__)
+
+class RuleCheckerAgent:
+    """规则检查Agent - 基于规则库和模板进行比对"""
+    
+    def __init__(self, rules_path: str = "config/rules_config.yaml"):
+        self.rules = self._load_rules(rules_path)
+        self.templates = self._load_templates()
+        
+    def _load_rules(self, rules_path: str) -> Dict[str, Any]:
+        """加载审查规则"""
+        try:
+            with open(rules_path, 'r', encoding='utf-8') as f:
+                return yaml.safe_load(f)
+        except Exception as e:
+            logger.error(f"加载规则文件失败: {str(e)}")
+            return {
+                "payment_terms": {
+                    "required": ["payment_amount", "payment_cycle", "payment_method"],
+                    "red_flags": ["无限期拖延", "单方决定", "无违约责任"],
+                    "acceptable_ranges": {
+                        "advance_payment_max": 0.3,  # 预付款不超过30%
+                        "payment_cycle_min": 7,  # 付款周期至少7天
+                        "retention_rate_max": 0.1  # 质保金不超过10%
+                    }
+                },
+                "liability_terms": {
+                    "required": ["liability_limit", "exclusions", "indemnification"],
+                    "red_flags": ["无限责任", "单方免责", "连带责任"],
+                    "acceptable_ranges": {
+                        "liability_limit_multiple": 2.0  # 责任上限不超过合同金额2倍
+                    }
+                }
+            }
+    
+    def _load_templates(self) -> Dict[str, str]:
+        """加载合同模板库"""
+        # 这里可以从数据库或文件加载
+        return {
+            "payment_standard": "付款条件：乙方应在收到甲方付款通知后30日内支付合同金额的100%。",
+            "liability_standard": "责任限制：在任何情况下，任何一方对另一
